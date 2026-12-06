@@ -1,0 +1,58 @@
+name: Attention Radar Automation
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"     # Live radar every 15 minutes
+    - cron: "0 14 * * 0"       # Weekly 7-day digest every Sunday at 14:00 UTC
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Run mode: scan or digest"
+        required: false
+        default: "scan"
+
+permissions:
+  contents: write
+
+jobs:
+  radar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        run: pip install requests
+
+      - name: Run scan or weekly digest
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          RADAR_DB_PATH: radar.db
+          EVENT_NAME: ${{ github.event_name }}
+          SCHEDULE_CRON: ${{ github.event.schedule }}
+          MANUAL_MODE: ${{ github.event.inputs.mode }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$MANUAL_MODE" = "digest" ]; then
+            python attention_radar.py --digest
+          elif [ "$EVENT_NAME" = "schedule" ] && [ "$SCHEDULE_CRON" = "0 14 * * 0" ]; then
+            python attention_radar.py --digest
+          else
+            python attention_radar.py
+          fi
+
+      - name: Commit updated SQLite database
+        run: |
+          git config user.name "attention-radar-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add radar.db
+          if ! git diff --staged --quiet; then
+            git commit -m "chore: update attention radar db [skip ci]"
+            git push
+          fi
